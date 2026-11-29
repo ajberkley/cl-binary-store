@@ -1,0 +1,83 @@
+(in-package :cl-user)
+
+(defpackage :cbs-loopback
+  (:use :cl))
+(in-package :cbs-loopback)
+(defstruct tcp_instruction
+  (signal 0 :type (unsigned-byte 8)))
+
+(in-package :cl-binary-store)
+
+(defconstant +start-timing+ 0)
+(defconstant +end-timing+ 1)
+(defconstant +shutdown+ 2)
+
+(defun cbs-server (stream &optional (print #'print))
+  (let* ((timer-start 0)
+         (timer-end 0)
+         (codespace (gethash *read-version* *codespaces*)))
+    (declare (type fixnum timer-start timer-end))
+    (labels ((report-timer (i)
+               (format t "~d objects took ~,3f us~%"
+                       i (/ (- timer-end timer-start)
+                            internal-time-units-per-second 1f-6)))
+             (start-timer ()
+               (setf timer-start (get-internal-real-time)))
+             (end-timer ()
+               (setf timer-end (get-internal-real-time)))
+             (call-with-read-storage (thunk)
+               (with-storage/read (storage :flusher (make-read-into-storage/stream stream)
+                                           :stream stream)
+                 (funcall thunk storage)))
+             (receive-objects (from)
+               (loop for i fixnum from 0
+                     for obj = (cl-binary-store::restore-from-read-storage/single-object
+                                    from codespace)
+                     do
+                        (cond
+                          ((typep obj 'tcp_instruction)
+                           (ecase (tcp_instruction-signal obj)
+                             (0
+                              (start-timer))
+                             (1
+                              (end-timer)
+                              (report-timer i))
+                             (2
+                              (end-timer)
+                              (report-timer i)
+                              (return-from cbs-server i))))
+                          (t
+                           (funcall print (format nil "Got object ~A~%" obj)))))))
+      (call-with-read-storage (lambda (storage) (receive-objects storage))))))
+
+(defun cbs-client (stream)
+  (let ((cl-binary-store:*track-references* nil))
+    ;; reduces overhead significantly, but may not match your needs
+    (labels ((send (object)
+               (cl-binary-store:store-to-stream stream object)))
+      (send (cbs-loopback::make-tcp_instruction :signal 0))
+      (dotimes (j 10)
+        (dotimes (i 200000)
+          (send i))
+        (send (cbs-loopback::make-tcp_instruction :signal 1)))
+      (send (cbs-loopback::make-tcp_instruction :signal 2)))
+    (force-output stream)))
+
+(defun start-echo ()
+  (let* ((proc (sb-ext:run-program "/usr/bin/python3" '("-u" "cbs_loopback.py")
+                                   :input :stream :output :stream :error :stream
+                                   :wait nil))
+         (input-to-python (sb-ext:process-input proc))
+         (output-from-python (sb-ext:process-output proc))
+         (error-from-python (sb-ext:process-error proc))
+         (stdout *standard-output*))
+    (labels ((print-it (obj)
+               (format stdout "~A~%" obj)))
+      (unless lparallel:*kernel*
+        (setf lparallel:*kernel* (lparallel:make-kernel 8)))
+      (lparallel:future (cbs-server output-from-python) #'print-it)
+      (lparallel:future (cbs-client input-to-python))
+      (let ((eof (cons nil nil)))
+        (loop for res = (read-char error-from-python nil eof)
+              until (eq res eof)
+              do (write-char res *standard-output*))))))
