@@ -1,9 +1,9 @@
 (in-package :cl-user)
 
-(defpackage :cbs-loopback
+(defpackage :tcp-instruction
   (:use :cl))
-(in-package :cbs-loopback)
-(defstruct tcp_instruction
+(in-package :tcp-instruction)
+(defstruct tcp-instruction
   (signal 0 :type (unsigned-byte 8)))
 
 (in-package :cl-binary-store)
@@ -35,8 +35,8 @@
                                     from codespace)
                      do
                         (cond
-                          ((typep obj 'tcp_instruction)
-                           (ecase (tcp_instruction-signal obj)
+                          ((typep obj 'tcp-instruction::tcp-instruction)
+                           (ecase (tcp-instruction::tcp-instruction-signal obj)
                              (0
                               (start-timer))
                              (1
@@ -55,12 +55,12 @@
     ;; reduces overhead significantly, but may not match your needs
     (labels ((send (object)
                (cl-binary-store:store-to-stream stream object)))
-      (send (cbs-loopback::make-tcp_instruction :signal 0))
+      (send (tcp-instruction::make-tcp-instruction :signal 0))
       (dotimes (j 10)
         (dotimes (i 200000)
           (send i))
-        (send (cbs-loopback::make-tcp_instruction :signal 1)))
-      (send (cbs-loopback::make-tcp_instruction :signal 2)))
+        (send (tcp-instruction::make-tcp-instruction :signal 1)))
+      (send (tcp-instruction::make-tcp-instruction :signal 2)))
     (force-output stream)))
 
 (defun start-echo ()
@@ -72,12 +72,23 @@
          (error-from-python (sb-ext:process-error proc))
          (stdout *standard-output*))
     (labels ((print-it (obj)
-               (format stdout "~A~%" obj)))
+               (format stdout "CL read: ~A~%" obj)))
       (unless lparallel:*kernel*
         (setf lparallel:*kernel* (lparallel:make-kernel 8)))
-      (lparallel:future (cbs-server output-from-python) #'print-it)
+      (lparallel:future (cbs-server output-from-python #'print-it))
       (lparallel:future (cbs-client input-to-python))
       (let ((eof (cons nil nil)))
         (loop for res = (read-char error-from-python nil eof)
               until (eq res eof)
               do (write-char res *standard-output*))))))
+
+(defun write-test-file ()
+  (with-open-file (str "test.cbs" :if-does-not-exist :create :if-exists :supersede
+                                  :element-type '(unsigned-byte 8) :direction :output)
+    ;; Start timer
+    (cl-binary-store:store str (tcp-instruction::make-tcp-instruction :signal +start-timing+))
+    ;; End timer
+    (dotimes (_ 1000) (cl-binary-store:store str 1234))
+    (cl-binary-store:store str (tcp-instruction::make-tcp-instruction :signal +end-timing+))
+    (cl-binary-store:store str (tcp-instruction::make-tcp-instruction :signal +shutdown+))))
+;; python3 -u cbs_loopback.py < ./test.cbs

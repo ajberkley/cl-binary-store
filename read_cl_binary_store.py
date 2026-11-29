@@ -15,9 +15,16 @@
 # TODO, add a code in the userspace for True / False
 # TODO support circular references
 
+import sys
 import numpy as np
 import math
 import struct
+import importlib
+import os
+
+# For dynamic importing
+# upgrade me to a configuration variable
+sys.path.append(os.getcwd())
 
 def read_one_object (stream):
     return read_tag_and_dispatch(stream, []);
@@ -31,13 +38,22 @@ def decode_double_float(stream):
 def read_bignum(stream):
     raise ValueError("Bignum decoding not supported yet")
 
+def to_python_case(cl_name):
+    return cl_name.lower().replace('-','_');
+
 def read_standard_structure_object(stream, references):
     "Decode a struct.  We map to an extant python class."
     object_info = read_tag_and_dispatch(stream, references);
+    package_name = object_info.package_name
+    pkg = globals().get(package_name);
+    if not pkg:
+        pkg = importlib.import_module(package_name);
     slot_names = object_info.slots;
-    just_slot_names = [slot_name for (slot_name, package_name) in slot_names]
-    slots = [(slot_name, read_tag_and_dispatch(stream, references)) for slot_name in just_slot_names]
-    cls = globals()[object_info.object_name](**dict(slots))
+    slots = [(slot_name, read_tag_and_dispatch(stream, references)) for slot_name in slot_names]
+    object = getattr(pkg, object_info.object_name);
+    if not object:
+        raise ValueError(f"{object} does not exist in {pkg}")
+    cls = object(**dict(slots))
     return cls
 
 def read_simple_base_string(stream):
@@ -79,27 +95,33 @@ def read_symbol(stream, references):
     package_name = read_tag_and_dispatch(stream, references);
     return symbol_name, package_name
 
-class BLARG:
-    def __init__(self, A=None, B=None):
-        self.A = A
-        self.B = B
+class blarg:
+    def __init__(self, a=None, b=None):
+        self.a = a
+        self.b = b
 
 class ObjectInfo:
     def __init__(self, object_name, package_name, slots):
-        self.object_name = object_name;
-        self.package_name = package_name;
-        self.slots = slots;
-        myclass = globals().get(object_name);
+        self.object_name = to_python_case(object_name);
+        self.package_name = to_python_case(package_name);
+        self.slots = [to_python_case(symbol_name) for symbol_name, package_name in slots];
+        mypackage = globals().get(self.package_name)
+        if not mypackage:
+            mypackage = importlib.import_module(self.package_name)
+        if not mypackage:
+            raise ValueError(f"{self.package_name} is not a package")
+        myclass = getattr(mypackage, self.object_name);
         if isinstance(myclass, type):
             self.myclass = myclass
         else:
-            raise ValueError(f"{object_name} in {package_name} is not a class object")
+            raise ValueError(f"{self.object_name} in {self.package_name} is not a class object")
 
 def read_object_info(stream, references):
     num_slots = read_tag_and_dispatch(stream, references)
     object_name , package_name = read_tag_and_dispatch(stream, references)
     slots = [read_tag_and_dispatch(stream, references) for _ in range(num_slots)]
-    return ObjectInfo(object_name, package_name, slots)
+    object_info = ObjectInfo(object_name, package_name, slots);
+    return object_info;
 
 def read_simple_vector(stream, references):
     "Note that this creates a numpy.array"
@@ -214,6 +236,7 @@ def read_hashtable(stream, references):
 
 def read_tag_and_dispatch (stream, references):
     byte = int.from_bytes(stream.read(1), byteorder='little');
+    # print(f"Dispatch byte is {byte}", file=sys.stderr)
     match byte:
         case 0: result=int.from_bytes(stream.read(1), byteorder='little');
         case 1: result=int.from_bytes(stream.read(2), signed=False, byteorder='little');

@@ -842,7 +842,7 @@
         (b '(3 4 5)))
     (list a b a b)))
 
-(define-test python-loopback
+(define-test python-file-loopback
   (let ((python-input "/tmp/input.cbs")
         (python-output "/tmp/output.cbs")
         (objects (list *various-arrays*
