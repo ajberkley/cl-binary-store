@@ -69,6 +69,10 @@
     (force-output stream)))
 
 (defun start-echo ()
+  "This starts up a python process which echoes what it receives back (except for
+ tcp-instructions.  We send start-timing and end-timing instructions to it and it
+ prints out to stderr the total time taken between start/end.  When it quits, we
+ detect the eof and the server quits too."
   (let* ((proc (sb-ext:run-program "/usr/bin/python3" '("-u" "cbs_loopback.py")
                                    :input :stream :output :stream :error :stream
                                    :wait nil))
@@ -83,20 +87,22 @@
                ))
       (unless lparallel:*kernel*
         (setf lparallel:*kernel* (lparallel:make-kernel 8)))
-      (lparallel:future (cbs-server output-from-python #'print-it))
-      (lparallel:future (cbs-client input-to-python))
+      (lparallel:future (cbs-server output-from-python #'print-it)) ;; we receive stuff
+      (lparallel:future (cbs-client input-to-python)) ;; client sends some stuff
+      ;; Print out anything python had to say
       (let ((eof (cons nil nil)))
         (loop for res = (read-char error-from-python nil eof)
               until (eq res eof)
               do (write-char res *standard-output*))))))
 
 (defun write-test-file ()
+  ;; python3 -u cbs_loopback.py < ./test.cbs
   (with-open-file (str "test.cbs" :if-does-not-exist :create :if-exists :supersede
                                   :element-type '(unsigned-byte 8) :direction :output)
     ;; Start timer
     (cl-binary-store:store str (tcp-instruction::make-tcp-instruction :signal +start-timing+))
     ;; End timer
-    (dotimes (x 10000) (cl-binary-store:store str x))
+    (dotimes (x 10000) (cl-binary-store:store str x)) ;; about 4 us per instruction for python reading
     (cl-binary-store:store str (tcp-instruction::make-tcp-instruction :signal +end-timing+))
     (cl-binary-store:store str (tcp-instruction::make-tcp-instruction :signal +shutdown+))))
-;; python3 -u cbs_loopback.py < ./test.cbs
+
