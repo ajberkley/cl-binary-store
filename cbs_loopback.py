@@ -14,9 +14,8 @@ bin_stdout = os.fdopen(sys.stdout.fileno(), 'wb', buffering=0)
 
 while True:
     data = read_cl_binary_store.read_one_object(bin_stdin);
-    # print(f"Read '{data}'", file=sys.stderr);
     if isinstance(data, tcp_instruction.tcp_instruction):
         data.execute();
     else:
-        # print(f"Writing it back")
         write_cl_binary_store.write_one_object(bin_stdout, data);
+

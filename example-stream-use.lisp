@@ -12,7 +12,9 @@
 (defconstant +end-timing+ 1)
 (defconstant +shutdown+ 2)
 
-(defun cbs-server (stream &optional (print #'print))
+(defvar *shutdown* nil)
+
+(defun cbs-server (stream &optional (print #'print) (end-test (lambda () *shutdown*)))
   (let* ((timer-start 0)
          (timer-end 0)
          (codespace (gethash *read-version* *codespaces*)))
@@ -31,23 +33,28 @@
                  (funcall thunk storage)))
              (receive-objects (from)
                (loop for i fixnum from 0
-                     for obj = (cl-binary-store::restore-from-read-storage/single-object
-                                    from codespace)
+                     with eof = nil
+                     with obj = nil
+                     until (or eof (funcall end-test))
                      do
-                        (cond
-                          ((typep obj 'tcp-instruction::tcp-instruction)
-                           (ecase (tcp-instruction::tcp-instruction-signal obj)
-                             (0
-                              (start-timer))
-                             (1
-                              (end-timer)
-                              (report-timer i))
-                             (2
-                              (end-timer)
-                              (report-timer i)
-                              (return-from cbs-server i))))
-                          (t
-                           (funcall print (format nil "Got object ~A~%" obj)))))))
+                        (multiple-value-setq (obj eof)
+                            (cl-binary-store::restore-from-read-storage/single-object
+                             from codespace))
+                        (unless eof
+                          (cond
+                            ((typep obj 'tcp-instruction::tcp-instruction)
+                             (ecase (tcp-instruction::tcp-instruction-signal obj)
+                               (0
+                                (start-timer))
+                               (1
+                                (end-timer)
+                                (report-timer i))
+                               (2
+                                (end-timer)
+                                (report-timer i)
+                                (return-from cbs-server i))))
+                            (t
+                             (funcall print (format nil "Got object ~A" obj))))))))
       (call-with-read-storage (lambda (storage) (receive-objects storage))))))
 
 (defun cbs-client (stream)
@@ -55,12 +62,10 @@
     ;; reduces overhead significantly, but may not match your needs
     (labels ((send (object)
                (cl-binary-store:store-to-stream stream object)))
-      (send (tcp-instruction::make-tcp-instruction :signal 0))
-      (dotimes (j 10)
-        (dotimes (i 200000)
-          (send i))
-        (send (tcp-instruction::make-tcp-instruction :signal 1)))
-      (send (tcp-instruction::make-tcp-instruction :signal 2)))
+      (send (tcp-instruction::make-tcp-instruction :signal +start-timing+))
+      (dotimes (i 100)
+        (send i))
+      (send (tcp-instruction::make-tcp-instruction :signal +shutdown+)))
     (force-output stream)))
 
 (defun start-echo ()

@@ -101,8 +101,9 @@
                   ,(make-read-dispatch-table codespace 'code))))
        (declare (inline restore-object2)) ;; inline one level
        (let ((code (maybe-restore-ub8 storage)))
-         (when code
-           (restore-object code))))))
+         (if code
+             (restore-object code)
+             (values nil t))))))
 
 (defun build-restore-objects (codespace)
   "Builds the body of a function that reads tag bytes and dispatches them through a
@@ -592,7 +593,8 @@
   "Read data from storage until we finish restoring a single object.
  If you want to call this directly, you should let *current-codespace*
  to a codespace, as is done in the user facing functions in user.lisp
- which choose it based on *write-version* and *read-version*."
+ which choose it based on *write-version* and *read-version*.
+ Returns (values nil t) on EOF"
   (declare (type read-storage storage))
   (let ((*current-codespace* codespace))
     (unless codespace

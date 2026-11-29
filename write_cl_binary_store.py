@@ -7,6 +7,7 @@
 # strings -> strings
 # No reference handling (currently)
 # No circularity handling (currently)
+# No generic class handling (we can receive classes, just not send them yet)
 # From python to lisp: False -> NIL, True -> T
 # From lisp to python: not determined yet.
 
@@ -140,7 +141,7 @@ def send_hashtable(stream, ht):
     for key, value in ht.items():
         write_one_object(stream, key)
         write_one_object(stream, value)
-    
+
 def write_one_object (stream, obj):
     match obj:
         case bool():
