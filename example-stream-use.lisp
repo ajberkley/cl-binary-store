@@ -63,7 +63,7 @@
     (labels ((send (object)
                (cl-binary-store:store-to-stream stream object)))
       (send (tcp-instruction::make-tcp-instruction :signal +start-timing+))
-      (dotimes (i 100)
+      (dotimes (i 10000) ;; about 4 us per object round trip.
         (send i))
       (send (tcp-instruction::make-tcp-instruction :signal +shutdown+)))
     (force-output stream)))
@@ -76,8 +76,11 @@
          (output-from-python (sb-ext:process-output proc))
          (error-from-python (sb-ext:process-error proc))
          (stdout *standard-output*))
+    (declare (ignorable stdout))
     (labels ((print-it (obj)
-               (format stdout "CL read: ~A~%" obj)))
+               (declare (ignorable obj))
+               ;; (format stdout "CL read: ~A~%" obj)
+               ))
       (unless lparallel:*kernel*
         (setf lparallel:*kernel* (lparallel:make-kernel 8)))
       (lparallel:future (cbs-server output-from-python #'print-it))
@@ -93,7 +96,7 @@
     ;; Start timer
     (cl-binary-store:store str (tcp-instruction::make-tcp-instruction :signal +start-timing+))
     ;; End timer
-    (dotimes (_ 1000) (cl-binary-store:store str 1234))
+    (dotimes (x 10000) (cl-binary-store:store str x))
     (cl-binary-store:store str (tcp-instruction::make-tcp-instruction :signal +end-timing+))
     (cl-binary-store:store str (tcp-instruction::make-tcp-instruction :signal +shutdown+))))
 ;; python3 -u cbs_loopback.py < ./test.cbs
